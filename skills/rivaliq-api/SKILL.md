@@ -1,13 +1,20 @@
 ---
 name: rivaliq-api
 description: >-
-  Competitive owned-social analytics via the Rival IQ API v3. Covers brand
-  accounts on Instagram, TikTok, Facebook, Twitter/X, and YouTube. Build
-  competitive scorecards, trend analyses, content strategy teardowns, channel
-  gap detection, and brand positioning audits. Pairs with ConvTPC earned data
-  for owned-vs-earned comparisons. Trigger when the user mentions Rival IQ,
-  RIQ, competitive social benchmarking, owned social performance, brand social
-  metrics, landscapes, engagement rates, follower growth, or posting cadence.
+  Owned-social account analytics from Rival IQ (also written RivalIQ, RIQ, or
+  Quid Compete) via the Rival IQ API v3. Covers the brand and competitor
+  accounts tracked in a landscape on Instagram, TikTok, Facebook, Twitter/X,
+  and YouTube: follower counts and growth (not available for Twitter/X),
+  posting cadence, and engagement totals and rates, over time and compared across companies, plus each
+  account's own posts with their engagement. Use it to check whether a brand
+  or account is tracked, to create a landscape or follow more companies in
+  one, and to build competitive scorecards, rankings, trend analyses, content
+  strategy teardowns, channel gap detection, and brand positioning audits.
+  Twitter/X posts come with identity and engagement totals only: no text,
+  date, type, or link.
+  Trigger when the user mentions Rival IQ, RivalIQ, RIQ, Quid Compete, a
+  landscape, competitive or owned social benchmarking, brand social metrics,
+  engagement rate, follower growth, or posting cadence.
 ---
 
 # Rival IQ API v3 - Competitive Social Analytics
@@ -15,8 +22,9 @@ description: >-
 This skill teaches you how to pull owned-social data from Rival IQ's REST API
 and turn it into competitive intelligence. RIQ tracks brand-owned social
 accounts on Instagram, Facebook, Twitter/X, TikTok, and YouTube across a
-"landscape" of competing brands, providing follower counts, posting activity,
-engagement metrics, and individual post performance.
+"landscape" of competing brands, providing follower counts (except on
+Twitter/X), posting activity, engagement metrics, and individual post
+performance.
 
 ## Authentication
 
@@ -115,8 +123,39 @@ use a flat, channel-prefixed namespace such as `instagramFollowedBy`,
 
 **Key query parameters:**
 
-- `timePeriod`: `last30Days`, `last90Days`, `last6Months`, `last12Months`
+- `timePeriod`: exactly one of `last7Days`, `last30Days`, `last90Days`,
+  `yesterday`, `thisWeek`, `lastWeek`, `thisMonth`, `lastMonth`. Nothing else
+  is accepted; `last6Months`, `last12Months`, and `lastYear` fail with
+  `InvalidTimePeriod`.
+- `mainPeriodStart` and `mainPeriodEnd`: a custom range as UTC dates
+  (`2026-01-01`), both inclusive. Use these for anything longer than 90 days.
+  They cannot be combined with `timePeriod`. Optional `comparePeriodStart` and
+  `comparePeriodEnd` set the comparison range.
 - `channel`: `all`, `instagram`, `facebook`, `twitter`, `tiktok`, `youtube`
+
+The same time parameters apply to time series, social posts, and bulk social
+posts.
+
+**History and volume limits**
+
+Summary, time series, and `socialPosts` enforce two limits, and both answer
+HTTP 413. Do not retry the same request; change it. `socialPosts` checks only
+the main period. `bulkSocialPosts` enforces neither limit.
+
+- `TooMuchHistoryRequestedError`: the range starts earlier than the account's
+  plan allows. The limit depends on the plan, so it is not a fixed number of
+  days. The compare period may reach back twice as far as the main period, so
+  an explicit compare period such as the same months a year earlier can fail
+  even when the main period is fine. Move the start date forward. A
+  year-over-year comparison may be out of reach for the account; say so
+  instead of guessing.
+- `TooMuchDataRequestedError`: companies times days is too large. On summary
+  and time series the days are main plus compare, and when you send no compare
+  period one of equal length directly before the main period is used, so it
+  counts too. The response `message`, when present, is the longest main period
+  in days that would fit (on summary and time series it already leaves room
+  for an equal compare period). If it is absent, no range fits: request fewer
+  companies with `companySet`.
 
 **Important fields per company:**
 
@@ -128,8 +167,24 @@ use a flat, channel-prefixed namespace such as `instagramFollowedBy`,
 | `twitter*` | `twitterAllTweets`, `twitterLikesOfCompanyTweets`, `twitterRetweets` |
 | `youTube*` | `youTubeSubscribers`, `youTubeVideos`, `youTubePostLikes`, `youTubePostViews` |
 
-Each object also includes `mainPeriodStart/End` and `comparePeriodStart/End`
-for calculating period-over-period changes.
+Some metrics are never returned. The API removes these keys from summary and
+time series rows: `twitterFollowers`, `twitterFollowing`,
+`twitterTopMentions`, `twitterTweetEngagementRate`,
+`twitterAverageEngagementRatePerDay`, `facebookPostEngagementRate`,
+`facebookAveragePostEngagementRatePerDay`, `instagramPostsEngagementRate`,
+`instagramAveragePostsEngagementRatePerDay`, `youTubePostsEngagementRate`,
+`youTubeAveragePostsEngagementRatePerDay`, and `youTubeEngagementRateByView`.
+So there is no Twitter/X follower count or follower growth; say so instead of
+reporting zero or leaving the brand out. Estimated-impression metrics appear
+only when the account's plan includes them.
+
+Each metric key holds one number, and `summaryType` chooses which:
+`periodValue` (the default, the main-period value), `absoluteChange`, or
+`percentageChange` (the change against the compare period). Each object also
+includes `mainPeriodStart/End` and `comparePeriodStart/End`, which are the
+date bounds only; the compare-period values are not in the response. To show
+a value and its change, call the summary twice with different `summaryType`
+values.
 
 ### 4. Time Series
 
@@ -154,7 +209,10 @@ Returns individual posts. The `limit` query parameter defaults to 100 and caps
 at 500; there is no paging cursor. The useful keys are `companyName`,
 `companyId`, `presenceHandle`, `channel`, `postNativeId`, `message`,
 `publishedAt`, `postLink`, `type`, `engagementTotal`, `engagementRate`,
-`estimatedImpressions`, and `views`.
+`estimatedImpressions`, and `views`. `estimatedImpressions` is present only
+when the account's plan includes estimated impressions; otherwise the key is
+absent. These names are for `format=json`; `format=csv` uses snake_case
+headers such as `published_at` and `post_native_id`.
 
 When you need more than 500 posts, use the two-step bulk download:
 
@@ -215,17 +273,47 @@ GET /landscapes/:landscapeId/status
 ```
 
 Returns `{"status": 1}` for a ready landscape and `{"status": 2}` while an
-update is in progress. Check this if metrics return empty; the landscape may be
-paused or still initializing.
+update is in progress. Check this if metrics return empty; the landscape may
+still be loading data.
+
+### 8. Create a Landscape and Follow Companies
+
+These calls change the user's Rival IQ account. Check what is already tracked
+first (List Landscapes), and get the user's go-ahead before creating a
+landscape or following companies.
+
+Send request bodies as JSON with `Content-Type: application/json`.
+
+```text
+POST /landscapes                              {"name": "Private Label Retailers"}
+POST /landscapes/:landscapeId/companies/byUrl {"companyUrls": ["https://www.target.com"]}
+POST /landscapes/:landscapeId/companies/byId  {"companyIds": [1942811]}
+GET  /pendingOperations/:token
+```
+
+- `POST /landscapes` takes only `name` and always creates an **empty**
+  landscape. Sending `companies`, `companyUrls`, `urls`, or `companyIds` to it
+  fails; companies are added with the two calls below.
+- `companies/byUrl` takes up to 10 company website URLs per call and answers
+  `202 {"token": "..."}`. Poll `GET /pendingOperations/:token` until `status`
+  is no longer `1` (pending). `2` means the operation finished, not that every
+  URL was followed: read each entry under `urls`, which has its own `status`
+  (`2` with a `companyId`, or `3` with an `error` that may be an object or
+  empty). A top-level `3` means the whole operation failed. Rival IQ finds
+  each company's social accounts from its website.
+- `companies/byId` takes up to 10 existing company IDs per call (for example
+  from another landscape). It answers `{"companies": [...]}` with only the
+  companies named in the request, not the whole landscape; call List Companies
+  for the full roster.
+- `PUT /landscapes/:landscapeId` changes only `name` and `focusCompanyId`.
+- A company that is new to Rival IQ may have no metrics until its history has
+  loaded; check Landscape Status before pulling metrics.
 
 ## Endpoints That Exist But Were Not Tested
 
 These are documented in the API reference but were not needed for reporting:
 
 - `GET /landscapes/:id/postTags`
-- `POST /landscapes`
-- `PUT /landscapes/:id`
-- `GET /landscapes/:id/bulkSocialPosts` (see Social Posts above)
 - `GET /landscapes/:id/privateData/*`
 
 ## Common Pitfalls
@@ -245,6 +333,10 @@ These are documented in the API reference but were not needed for reporting:
 8. Do not pass the token returned by `bulkSocialPosts` back to that endpoint;
    it goes to `GET /bulkDownload/:token/status`, and the data comes from the
    `href` in that response once `status` is `2`.
+9. Do not guess `timePeriod` names. Only the eight listed under Metrics
+   Summary exist; use `mainPeriodStart` and `mainPeriodEnd` for longer ranges.
+10. Do not create a landscape to find out whether a brand is tracked. List the
+    landscapes and search their `companies` first.
 
 ## What You Can Build With These Endpoints
 
@@ -287,5 +379,6 @@ insights neither source has alone:
 - Time series dates are ISO strings.
 - Social post `engagementTotal` sums likes, comments, and shares where the
   platform exposes them.
-- The `comparePeriod` fields in summary responses support period-over-period
-  comparisons without a second API call.
+- The `comparePeriod` fields in summary responses are date bounds. For
+  period-over-period change, request `summaryType=absoluteChange` or
+  `percentageChange`.
